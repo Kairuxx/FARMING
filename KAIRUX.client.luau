@@ -1697,8 +1697,18 @@ task.spawn(function()
             end
         end
         if not nearest then
-            cancelMovement()
-            status.Text = "waiting for spawned coins"
+            -- Waiting between targets is not the end of farming. Full cancellation
+            -- restores floor clearance and would undo Under/Up after each pickup.
+            if activeTween then activeTween:Cancel(); activeTween = nil end
+            if settings.height == "normal" then
+                restorePickupPose()
+                humanoid:MoveTo(root.Position)
+            elseif pickupPose and pickupPose.root == root then
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+                root.Anchored = true
+            end
+            status.Text = settings.height .. ": waiting for spawned coins"
             continue
         end
         setPickupPose(character, humanoid, root)
