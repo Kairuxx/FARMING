@@ -1590,11 +1590,25 @@ local function pickupDestination(coin, character, humanoid, root)
         local floor = workspace:Raycast(coin.Position + Vector3.new(0, 2, 0),
             Vector3.new(0, -12, 0), parameters)
         local torso = character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso") or root
-        -- With the horizontal pose, local depth is vertical. Leave only a small
-        -- overlap at the floor surface instead of sinking the whole rig far below it.
+        -- With the horizontal pose, local depth is vertical. Position the torso
+        -- below the actual underside, not merely below the floor's top surface.
         if floor then
+            local underside = floor.Position.Y
+            local surface = floor.Instance
+            if surface:IsA("BasePart") then
+                local frame, size = surface.CFrame, surface.Size
+                local halfHeight = (math.abs(frame.RightVector.Y) * size.X
+                    + math.abs(frame.UpVector.Y) * size.Y
+                    + math.abs(frame.LookVector.Y) * size.Z) / 2
+                local bottom = surface.Position.Y - halfHeight
+                -- Very thick geometry has no nearby usable underside.
+                if floor.Position.Y - bottom > 8 then
+                    return coin.Position - Vector3.new(0, root.Size.Z / 2, 0)
+                end
+                underside = bottom
+            end
             return Vector3.new(coin.Position.X,
-                floor.Position.Y - torso.Size.Z / 2 + 0.15, coin.Position.Z)
+                underside - torso.Size.Z / 2 - 0.1, coin.Position.Z)
         end
         -- No floor found: retain the coin-relative contact position.
         return coin.Position - Vector3.new(0, math.max(0.25,
