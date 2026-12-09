@@ -12,6 +12,7 @@ local alive, enabled = true, false
 local settings = {
     mode = "walk", height = "normal", speed = 16,
     resetOnFull = false, antiAfk = false, autoPlay = true,
+    hideTextures = false, hideVfx = false, hideShadows = false,
 }
 local offsets = {under = -2, normal = 0, up = 2}
 local activeTween
@@ -233,7 +234,8 @@ navigationLabel.TextSize, navigationLabel.TextColor3 = 9, Color3.fromRGB(197, 18
 local farmTab = button(sidebar, "Farm", UDim2.fromOffset(9, 36), UDim2.fromOffset(162, 38))
 local configTab = button(sidebar, "Settings", UDim2.fromOffset(9, 80), UDim2.fromOffset(162, 38))
 local playerTab = button(sidebar, "Player", UDim2.fromOffset(9, 124), UDim2.fromOffset(162, 38))
-for _, tab in {farmTab, configTab, playerTab} do
+local optimizedTab = button(sidebar, "Optimized", UDim2.fromOffset(9, 168), UDim2.fromOffset(162, 38))
+for _, tab in {farmTab, configTab, playerTab, optimizedTab} do
     tab.TextXAlignment = Enum.TextXAlignment.Left
     create("UIPadding", {PaddingLeft = UDim.new(0, 42)}, tab)
     tab.BackgroundTransparency = 1
@@ -342,7 +344,7 @@ local function page()
     }, object)
     return object
 end
-local farmPage, configPage, playerPage = page(), page(), page()
+local farmPage, configPage, playerPage, optimizedPage = page(), page(), page(), page()
 local configHeading = label(configPage, "CONFIGURATIONS",
     UDim2.new(), UDim2.new(1, -6, 0, 24))
 configHeading.LayoutOrder = 0
@@ -546,6 +548,8 @@ local function snapshot()
         enabled = enabled, resetOnFull = settings.resetOnFull,
         antiAfk = settings.antiAfk,
         autoPlay = settings.autoPlay,
+        hideTextures = settings.hideTextures, hideVfx = settings.hideVfx,
+        hideShadows = settings.hideShadows,
     }
 end
 local function saveCurrent()
@@ -680,6 +684,99 @@ selectedButton.BackgroundTransparency = 0.3
 local playerNotice = label(row(playerPage), "Invisibility requires game-server support.",
     UDim2.fromOffset(15, 0), UDim2.new(1, -30, 1, 0))
 playerNotice.TextWrapped = true
+local Lighting = game:GetService("Lighting")
+local optimizationOriginals = {}
+local function optimizeProperty(object, property, value, enabledSetting)
+    local entries = optimizationOriginals[object]
+    local saved = entries and entries[property]
+    if enabledSetting then
+        if not saved then
+            entries = entries or {}
+            optimizationOriginals[object] = entries
+            saved = {original = object[property], applied = value}
+            entries[property] = saved
+        end
+        object[property] = value
+    elseif saved then
+        if object[property] == saved.applied then object[property] = saved.original end
+        entries[property] = nil
+        if not next(entries) then optimizationOriginals[object] = nil end
+    end
+end
+local function optimizeObject(object)
+    if not object:IsDescendantOf(workspace) and not object:IsDescendantOf(Lighting) then return end
+    if object:IsA("Decal") or object:IsA("Texture") then
+        optimizeProperty(object, "Transparency", 1, settings.hideTextures)
+    elseif object:IsA("MeshPart") then
+        optimizeProperty(object, "TextureID", "", settings.hideTextures)
+    elseif object:IsA("SpecialMesh") then
+        optimizeProperty(object, "TextureId", "", settings.hideTextures)
+    end
+    if object:IsA("ParticleEmitter") or object:IsA("Trail") or object:IsA("Beam")
+        or object:IsA("Fire") or object:IsA("Smoke") or object:IsA("Sparkles")
+        or object:IsA("PostEffect") then
+        optimizeProperty(object, "Enabled", false, settings.hideVfx)
+    end
+end
+local function refreshOptimization()
+    optimizeProperty(Lighting, "GlobalShadows", false, settings.hideShadows)
+    for _, root in {workspace, Lighting} do
+        for index, object in root:GetDescendants() do
+            if not alive then return end
+            pcall(optimizeObject, object)
+            if index % 300 == 0 then task.wait() end
+        end
+    end
+end
+local optimizationRevision = 0
+local function queueOptimization()
+    optimizationRevision += 1
+    local revision = optimizationRevision
+    task.defer(function()
+        if alive and revision == optimizationRevision then refreshOptimization() end
+    end)
+end
+for _, root in {workspace, Lighting} do
+    table.insert(connections, root.DescendantAdded:Connect(function(object)
+        task.defer(function()
+            if alive then pcall(optimizeObject, object) end
+        end)
+    end))
+end
+local fpsLabel = label(row(optimizedPage), "FPS: measuring…",
+    UDim2.fromOffset(12, 0), UDim2.new(1, -24, 1, 0))
+local frames, elapsed = 0, 0
+table.insert(connections, game:GetService("RunService").RenderStepped:Connect(function(dt)
+    frames += 1
+    elapsed += dt
+    if elapsed >= 1 then
+        fpsLabel.Text = "FPS: " .. tostring(math.floor(frames / elapsed + 0.5))
+        frames, elapsed = 0, 0
+    end
+end))
+local function optimizationToggle(titleText, key)
+    local control = switchControl(row(optimizedPage, titleText))
+    local function render() renderSwitch(control, settings[key]) end
+    table.insert(renders, render)
+    control.Activated:Connect(function()
+        settings[key] = not settings[key]
+        render()
+        queueOptimization()
+        changed()
+    end)
+    render()
+end
+optimizationToggle("Hide textures", "hideTextures")
+optimizationToggle("Disable VFX", "hideVfx")
+optimizationToggle("Disable shadows", "hideShadows")
+local optimizationNote = label(row(optimizedPage),
+    "Local visuals only. FPS gains depend on your device. Some built-in textures may remain.",
+    UDim2.fromOffset(12, 0), UDim2.new(1, -24, 1, 0))
+optimizationNote.TextWrapped = true
+optimizationNote.TextSize = 11
+table.insert(connections, game.DescendantRemoving:Connect(function(object)
+    optimizationOriginals[object] = nil
+end))
 local function apply(config)
     if type(config) ~= "table" then return false end
     cancelMovement()
@@ -691,6 +788,10 @@ local function apply(config)
     settings.resetOnFull = config.resetOnFull == true
     settings.antiAfk = config.antiAfk == true
     settings.autoPlay = config.autoPlay ~= false
+    settings.hideTextures = config.hideTextures == true
+    settings.hideVfx = config.hideVfx == true
+    settings.hideShadows = config.hideShadows == true
+    queueOptimization()
     enabled = config.enabled == true
     speedBox.Text = tostring(settings.speed)
     for _, render in renders do render() end
@@ -935,6 +1036,7 @@ local function showPage(name)
     if openSelection then openSelection() end
     farmPage.Visible, configPage.Visible = name == "Farm", name == "Settings"
     playerPage.Visible = name == "Player"
+    optimizedPage.Visible = name == "Optimized"
     pageHeading.Text = name
     animate(farmTab, {BackgroundColor3 = Color3.fromRGB(119, 72, 121),
         BackgroundTransparency = name == "Farm" and 0.5 or 1})
@@ -942,12 +1044,15 @@ local function showPage(name)
         BackgroundTransparency = name == "Settings" and 0.5 or 1})
     animate(playerTab, {BackgroundColor3 = Color3.fromRGB(119, 72, 121),
         BackgroundTransparency = name == "Player" and 0.5 or 1})
+    animate(optimizedTab, {BackgroundColor3 = Color3.fromRGB(119, 72, 121),
+        BackgroundTransparency = name == "Optimized" and 0.5 or 1})
     animate(tabIndicator, {Position = UDim2.fromOffset(9,
-        name == "Farm" and 46 or name == "Settings" and 90 or 134)})
+        name == "Farm" and 46 or name == "Settings" and 90 or name == "Player" and 134 or 178)})
 end
 farmTab.Activated:Connect(function() showPage("Farm") end)
 configTab.Activated:Connect(function() showPage("Settings") end)
 playerTab.Activated:Connect(function() showPage("Player") end)
+optimizedTab.Activated:Connect(function() showPage("Optimized") end)
 local function finite(value)
     return type(value) == "number" and value == value and math.abs(value) < math.huge
 end
@@ -1370,6 +1475,14 @@ if player.Character then task.spawn(bindCharacter, player.Character) end
 gui.Destroying:Connect(function()
     alive, enabled = false, false
     cancelMovement()
+    for object, entries in optimizationOriginals do
+        for property, saved in entries do
+            pcall(function()
+                if object[property] == saved.applied then object[property] = saved.original end
+            end)
+        end
+    end
+    table.clear(optimizationOriginals)
     if deathConnection then deathConnection:Disconnect() end
     if viewportConnection then viewportConnection:Disconnect() end
     for _, connection in connections do connection:Disconnect() end
