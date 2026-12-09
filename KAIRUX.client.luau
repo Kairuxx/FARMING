@@ -228,7 +228,7 @@ create("Frame", {
     BorderSizePixel = 0,
 }, sidebar)
 round(sidebar, 20)
-local navigationLabel = label(sidebar, "WORKSPACE",
+local navigationLabel = label(sidebar, "Selection Bar",
     UDim2.fromOffset(22, 12), UDim2.fromOffset(150, 16))
 navigationLabel.TextSize, navigationLabel.TextColor3 = 9, Color3.fromRGB(197, 182, 201)
 local farmTab = button(sidebar, "Farm", UDim2.fromOffset(9, 36), UDim2.fromOffset(162, 38))
@@ -246,7 +246,27 @@ local function navigationIcon(parent, kind)
         Position = UDim2.new(0, -29, 0.5, -10),
         Size = UDim2.fromOffset(20, 20), BackgroundTransparency = 1,
     }, parent)
-    if kind == "coins" then
+    if kind == "player" then
+        local head = create("Frame", {
+            Position = UDim2.fromOffset(7, 1), Size = UDim2.fromOffset(7, 7),
+            BackgroundColor3 = Color3.fromRGB(194, 172, 209), BorderSizePixel = 0,
+        }, holder)
+        round(head, 4)
+        local body = create("Frame", {
+            Position = UDim2.fromOffset(3, 10), Size = UDim2.fromOffset(15, 9),
+            BackgroundColor3 = Color3.fromRGB(194, 172, 209), BorderSizePixel = 0,
+        }, holder)
+        round(body, 5)
+    elseif kind == "optimized" then
+        for index, height in {7, 12, 18} do
+            local bar = create("Frame", {
+                Position = UDim2.fromOffset(2 + (index - 1) * 6, 19 - height),
+                Size = UDim2.fromOffset(4, height),
+                BackgroundColor3 = Color3.fromRGB(194, 172, 209), BorderSizePixel = 0,
+            }, holder)
+            round(bar, 2)
+        end
+    elseif kind == "coins" then
         for index = 1, 2 do
             local coin = create("Frame", {
                 Position = UDim2.fromOffset((index - 1) * 5, (index - 1) * 5),
@@ -284,6 +304,8 @@ local function navigationIcon(parent, kind)
 end
 navigationIcon(farmTab, "coins")
 navigationIcon(configTab, "settings")
+navigationIcon(playerTab, "player")
+navigationIcon(optimizedTab, "optimized")
 local tabIndicator = create("Frame", {
     Position = UDim2.fromOffset(13, 68), Size = UDim2.fromOffset(3, 18),
     BackgroundColor3 = theme.pink, BorderSizePixel = 0, ZIndex = 3,
