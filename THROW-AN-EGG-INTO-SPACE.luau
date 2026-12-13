@@ -10,6 +10,7 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local Net = require(ReplicatedStorage.Shared.Net)
 local Trails = require(ReplicatedStorage.Shared.Trails)
 local Toss = require(player.PlayerScripts.TossClient:WaitForChild("Toss"))
+local SkipReveal = require(player.PlayerScripts.TossClient:WaitForChild("SkipReveal"))
 local Quests = require(ReplicatedStorage.Shared.Quests)
 local env = (getgenv and getgenv()) or _G
 local queueConfigSave = function() end
@@ -298,7 +299,7 @@ trainButton = trainerToggle(42, "Auto Train", "", enabled, function(on)
         status.Text = "off"
     end
 end)
-tossButton = trainerToggle(96, "Auto Toss", "", false, function(on)
+tossButton = trainerToggle(96, "Auto Throw", "", false, function(on)
     autoToss = on
     lastTossAttempt = 0
     if on then
@@ -433,6 +434,10 @@ local selectedRarities = {}
 local autoDeleteRarities = false
 local selectedMutations = {}
 local autoDeleteMutations = false
+local selectedSizes = {}
+local autoDeleteSizes = false
+local sizeOpen = false
+local sizeList, animateSizeArrow
 local layoutPetSelectors
 local rarityButtons = {}
 local lastSaleAttempt = 0
@@ -598,7 +603,7 @@ local function refreshRarityDropdown()
     rarityList.Visible = dropdownOpen
     if layoutPetSelectors then layoutPetSelectors() end
     autoDeleteRarities = count > 0
-    petNotice.Text = (autoDeleteRarities or autoDeleteMutations)
+    petNotice.Text = (autoDeleteRarities or autoDeleteMutations or autoDeleteSizes)
         and "selected pets auto-sell immediately · irreversible"
         or "nothing selected · auto delete stopped"
     queueConfigSave()
@@ -608,6 +613,8 @@ dropdown.Activated:Connect(function()
     if dropdownOpen then
         mutationOpen = false
         if animateMutationArrow then animateMutationArrow(false) end
+        sizeOpen = false
+        if animateSizeArrow then animateSizeArrow(false) end
     end
     refreshRarityDropdown()
 end)
@@ -675,7 +682,9 @@ layoutPetSelectors = function()
     mutationDropdown.Position = UDim2.fromOffset(200, y + 6)
     mutationList.Position = UDim2.fromOffset(200, y + 45)
     mutationList.Visible = mutationOpen
-    petsArea.CanvasSize = UDim2.fromOffset(0, y + (mutationOpen and 157 or 48))
+    if sizeList then sizeList.Visible = sizeOpen end
+    local bottom = sizeOpen and 319 or mutationOpen and 265 or dropdownOpen and 211 or 210
+    petsArea.CanvasSize = UDim2.fromOffset(0, bottom)
 end
 local function refreshMutationDropdown()
     local count = 0
@@ -695,7 +704,7 @@ local function refreshMutationDropdown()
     updateChoice(allMutations, count > 0 and count == #mutationEntries)
     lastSaleAttempt = 0
     layoutPetSelectors()
-    petNotice.Text = (autoDeleteMutations or autoDeleteRarities)
+    petNotice.Text = (autoDeleteMutations or autoDeleteRarities or autoDeleteSizes)
         and "selected pets auto-sell immediately · irreversible"
         or "nothing selected · auto delete stopped"
     queueConfigSave()
@@ -704,6 +713,8 @@ mutationDropdown.Activated:Connect(function()
     mutationOpen = not mutationOpen
     if mutationOpen then
         dropdownOpen = false
+        sizeOpen = false
+        if animateSizeArrow then animateSizeArrow(false) end
         refreshRarityDropdown()
     end
     refreshMutationDropdown()
@@ -728,6 +739,96 @@ for i, entry in ipairs(mutationEntries) do
     end)
 end
 refreshMutationDropdown()
+local sizeEntries = {}
+local refreshSizeDropdown
+do
+local seenSizes = {}
+for _, classes in ipairs({Config.WeightClasses or {}, Config.GiantClasses or {}}) do
+    for _, class in ipairs(classes) do
+        local key = class.name == "" and "Normal" or class.name
+        if type(key) == "string" and not seenSizes[key] then
+            seenSizes[key] = true
+            table.insert(sizeEntries, {key = key, min = tonumber(class.min) or 0})
+        end
+    end
+end
+table.sort(sizeEntries, function(a, b) return a.min < b.min end)
+local sizeRow = make("Frame", {
+    Position = UDim2.fromOffset(0, 162), Size = UDim2.fromOffset(394, 44),
+    BorderSizePixel = 0,
+}, petsArea)
+corner(sizeRow, 8)
+color(sizeRow, "BackgroundColor3", "card")
+local sizeTitle = label(sizeRow, "Auto Delete Size", 12, 0, 190, 44, 13)
+sizeTitle.Font = Enum.Font.GothamBlack
+local sizeDropdown = petButton("Choose sizes", 200, 168, 194)
+sizeDropdown.TextXAlignment = Enum.TextXAlignment.Left
+animateSizeArrow = styleSelector(sizeDropdown)
+sizeList = make("ScrollingFrame", {
+    Name = "SizeSelection", Position = UDim2.fromOffset(200, 207),
+    Size = UDim2.fromOffset(194, 108), BorderSizePixel = 0,
+    ScrollingDirection = Enum.ScrollingDirection.Y,
+    CanvasSize = UDim2.fromOffset(0, (#sizeEntries + 1) * 36 + 8),
+    Visible = false, ClipsDescendants = true, ZIndex = 20,
+}, petsArea)
+color(sizeList, "BackgroundColor3", "card")
+color(sizeList, "ScrollBarImageColor3", "accent")
+corner(sizeList, 8)
+styleChoiceList(sizeList)
+local allSizes = petButton("All sizes", 0, 0, 184)
+allSizes.Parent = sizeList
+allSizes.ZIndex = 21
+styleChoice(allSizes)
+local sizeButtons = {}
+refreshSizeDropdown = function()
+    local count = 0
+    for key, button in pairs(sizeButtons) do
+        local selected = selectedSizes[key] == true
+        if selected then count += 1 end
+        updateChoice(button, selected)
+    end
+    autoDeleteSizes = count > 0
+    sizeDropdown.Text = count == 0 and "Choose sizes"
+        or count == #sizeEntries and "All sizes"
+        or (count .. (count == 1 and " size selected" or " sizes selected"))
+    updateChoice(allSizes, count > 0 and count == #sizeEntries)
+    animateSizeArrow(sizeOpen)
+    layoutPetSelectors()
+    lastSaleAttempt = 0
+    queueConfigSave()
+end
+sizeDropdown.Activated:Connect(function()
+    sizeOpen = not sizeOpen
+    if sizeOpen then
+        dropdownOpen, mutationOpen = false, false
+        animateRarityArrow(false)
+        animateMutationArrow(false)
+        refreshRarityDropdown()
+        refreshMutationDropdown()
+    end
+    refreshSizeDropdown()
+end)
+allSizes.Activated:Connect(function()
+    local all = true
+    for _, entry in ipairs(sizeEntries) do
+        if not selectedSizes[entry.key] then all = false break end
+    end
+    for _, entry in ipairs(sizeEntries) do selectedSizes[entry.key] = not all end
+    refreshSizeDropdown()
+end)
+for i, entry in ipairs(sizeEntries) do
+    local button = petButton(entry.key, 0, i * 36, 184)
+    button.Parent = sizeList
+    button.ZIndex = 21
+    styleChoice(button)
+    sizeButtons[entry.key] = button
+    button.Activated:Connect(function()
+        selectedSizes[entry.key] = not selectedSizes[entry.key]
+        refreshSizeDropdown()
+    end)
+end
+refreshSizeDropdown()
+end
 local function eligiblePet(it)
     if type(it) ~= "table" or it.t ~= "pet" or not it.id then return false end
     if it.f == 1 or it.f == true or it.locked or it.Locked or it.favorite or it.equipped then return false end
@@ -740,7 +841,12 @@ local function eligiblePet(it)
     if not ok or bought then return false end
     if mutation ~= 0 then return selectedMutations[mutation] == true end
     local got, def = pcall(Config.petDef, it.e, it.k)
-    return got and def and selectedRarities[def.rarity] == true
+    if got and def and selectedRarities[def.rarity] == true then return true end
+    local weight = tonumber(it.w) or 1
+    if weight <= 0 then weight = 1 end
+    local classified, class = pcall(Config.weightClass, weight)
+    local key = classified and class and (class.name == "" and "Normal" or class.name)
+    return key and selectedSizes[key] == true or false
 end
 local function matchingPets()
     local ids = {}
@@ -949,8 +1055,9 @@ table.insert(connections, player.Idled:Connect(function()
         warn("[KAIRUX TRAINER] Anti-AFK input unavailable: " .. tostring(err))
     end
 end))
-local logoPositionFile = "KairuxLogoPosition_" .. tostring(player.UserId) .. ".json"
 local HttpService = game:GetService("HttpService")
+do
+local logoPositionFile = "KairuxLogoPosition_" .. tostring(player.UserId) .. ".json"
 local function logoBounds()
     local camera = workspace.CurrentCamera
     local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
@@ -1021,6 +1128,7 @@ end))
 local logoCamera = workspace.CurrentCamera
 if logoCamera then
     table.insert(connections, logoCamera:GetPropertyChangedSignal("ViewportSize"):Connect(clampLogoPosition))
+end
 end
 table.insert(connections, RunService.PreSimulation:Connect(function()
     if not alive then return end
@@ -1225,6 +1333,9 @@ task.spawn(function()
             end
             if autoToss then
                 State.autoPerfect = true
+                -- Uses the same action as "tap to skip". The game's method
+                -- only succeeds after landing and the normal skip delay.
+                callInGameThread(SkipReveal.skip, false)
                 callInGameThread(acceptLuckPresents)
                 if not tossStarting and os.clock() - lastTossAttempt >= 2 and player:GetAttribute("Benching") ~= true
                     and Toss.canStart() then
@@ -1237,7 +1348,7 @@ task.spawn(function()
                         if not started then
                             local message = tostring(result)
                             if lastTossError ~= message then
-                                warn("[KAIRUX TRAINER] Auto Toss: " .. message)
+                                warn("[KAIRUX TRAINER] Auto Throw: " .. message)
                             end
                             lastTossError = message
                         else
@@ -1307,7 +1418,7 @@ task.spawn(function()
             end
             if lastError then status.Text = "request failed: " .. lastError end
             local saleSent = false
-            if (autoDeleteRarities or autoDeleteMutations) and os.clock() - lastSaleAttempt >= 2 then
+            if (autoDeleteRarities or autoDeleteMutations or autoDeleteSizes) and os.clock() - lastSaleAttempt >= 2 then
                 lastSaleAttempt = os.clock()
                 local ids = matchingPets()
                 if #ids > 0 and send("sellMany", {ids = ids}) then
@@ -1359,7 +1470,7 @@ end
 local function snapshotConfig()
     return {
         version = 1, theme = currentTheme,
-        autoTrain = enabled, autoToss = autoToss,
+        autoTrain = enabled, autoThrow = autoToss,
         autoBuyBar = autoBuyBar, autoBuyTrail = autoBuyTrail,
         autoUpgradePen = autoUpgradePen,
         autoEquipBest = autoEquipBest,
@@ -1369,6 +1480,7 @@ local function snapshotConfig()
         antiAfk = antiAfk,
         deleteRarities = selectedRarities,
         deleteMutations = selectedMutations,
+        deleteSizes = selectedSizes,
     }
 end
 local function saveConfig(manual)
@@ -1401,14 +1513,17 @@ local function applyConfig(saved)
             {penUpgradeButton, saved.autoUpgradePen},
             {indexRewardButton, saved.autoClaimIndex}, {dailyQuestButton, saved.autoClaimDaily},
             {antiAfkButton, saved.antiAfk},
-            {trainButton, saved.autoTrain}, {tossButton, saved.autoToss},
+            {trainButton, saved.autoTrain},
+            {tossButton, saved.autoThrow == true or (saved.autoThrow == nil and saved.autoToss == true)},
         }
         for _, control in ipairs(controls) do toggleSetters[control[1]](control[2] == true) end
         setAutoEquipBest(saved.autoEquipBest == true)
         table.clear(selectedRarities)
         table.clear(selectedMutations)
+        table.clear(selectedSizes)
         local rarities = type(saved.deleteRarities) == "table" and saved.deleteRarities or {}
         local mutations = type(saved.deleteMutations) == "table" and saved.deleteMutations or {}
+        local sizes = type(saved.deleteSizes) == "table" and saved.deleteSizes or {}
         for _, rarity in ipairs(Config.PetRarities or {}) do
             selectedRarities[rarity] = rarities[rarity] == true
         end
@@ -1416,8 +1531,10 @@ local function applyConfig(saved)
             selectedMutations[entry.id] = mutations[tostring(entry.id)] == true
                 or mutations[entry.id] == true
         end
+        for _, entry in ipairs(sizeEntries) do selectedSizes[entry.key] = sizes[entry.key] == true end
         refreshRarityDropdown()
         refreshMutationDropdown()
+        refreshSizeDropdown()
     end)
     loadingConfig = false
     if not ok then warn("[KAIRUX CONFIG] Restore failed: " .. tostring(err)) end
