@@ -16,6 +16,7 @@ local queueConfigSave = function() end
 local flushConfigSave = function() end
 local enabled, autoBuyBar, alive = false, false, true
 local autoBuyTrail = false
+local autoUpgradePen = false
 local autoClaimIndex, autoClaimDaily = false, false
 local antiAfk = false
 local lastRewardCheck = 0
@@ -266,20 +267,33 @@ local function trainerToggle(y, title, subtitle, initial, callback, group)
     end)
     return b
 end
-local lastAttempt = 0
+local lastAttempt = -math.huge
 local lastError
 local function send(action, value)
     local ok, err = pcall(function() Net.Act:FireServer(action, value) end)
     if not ok then lastError = tostring(err) end
     return ok
 end
+local function requestTrainingNow()
+    if not alive or not enabled or autoToss or not State.data then return false end
+    if player:GetAttribute("Benching") == true then return true end
+    if player:GetAttribute("Tossing") or State.run or State.hatching then return false end
+    local character = player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0
+        or not character:FindFirstChild("HumanoidRootPart") then return false end
+    lastAttempt = os.clock()
+    return send("bench", true)
+end
 local trainButton, tossButton
 trainButton = trainerToggle(42, "Auto Train", "", enabled, function(on)
     if on and autoToss and tossButton then toggleSetters[tossButton](false) end
     enabled = on
-    lastAttempt = 0
+    lastAttempt = -math.huge
     lastError = nil
-    if not on then
+    if on then
+        requestTrainingNow()
+    else
         send("bench", false)
         status.Text = "off"
     end
@@ -299,6 +313,7 @@ tossButton = trainerToggle(96, "Auto Toss", "", false, function(on)
 end)
 local lastBuyAttempt = 0
 local lastTrailAttempt = 0
+local lastPenAttempt = 0
 local pendingPurchase
 local purchaseBlockedUntil = 0
 local function canSpend(data, cost)
@@ -309,11 +324,13 @@ end
 local function purchase(data, kind, id, cost)
     if not canSpend(data, cost) then return false end
     pendingPurchase = {
-        kind = kind, id = id, bench = data.Bench, at = os.clock(),
+        kind = kind, id = id, bench = data.Bench, slots = data.Slots, at = os.clock(),
     }
     local sent
     if kind == "bar" then
         sent = send("upgrade", "Bench")
+    elseif kind == "pen" then
+        sent = send("unlock")
     else
         sent = send("trail", {id = id})
     end
@@ -331,6 +348,10 @@ end, shopCards)
 local trailBuyButton = trainerToggle(96, "Auto Buy Trail + Equip", "", false, function(on)
     autoBuyTrail = on
     lastTrailAttempt = 0
+end, shopCards)
+local penUpgradeButton = trainerToggle(150, "Auto Upgrade Pen", "", false, function(on)
+    autoUpgradePen = on
+    lastPenAttempt = 0
 end, shopCards)
 for _, card in ipairs(shopCards) do card.Visible = false end
 local footer = {Text = ""}
@@ -1197,10 +1218,9 @@ task.spawn(function()
                 if player:GetAttribute("Benching") == true then
                     status.Text = "training · " .. (bar and bar.name or "current bar")
                     callInGameThread(acceptBoost)
-                elseif os.clock() - lastAttempt >= 4 then
-                    lastAttempt = os.clock()
+                elseif os.clock() - lastAttempt >= 1 then
                     status.Text = "starting · if idle, walk onto your training pad"
-                    send("bench", true)
+                    requestTrainingNow()
                 end
             end
             if autoToss then
@@ -1230,6 +1250,7 @@ task.spawn(function()
                 local confirmed = pendingPurchase.kind == "bar"
                     and data.Bench ~= pendingPurchase.bench
                     or pendingPurchase.kind == "trail" and Trails.owns(data, pendingPurchase.id)
+                    or pendingPurchase.kind == "pen" and data.Slots ~= pendingPurchase.slots
                 if confirmed then
                     pendingPurchase = nil
                     -- Allow the separate cash update to arrive before buying again.
@@ -1270,6 +1291,18 @@ task.spawn(function()
                     purchase(data, "trail", nextTrail.id, nextTrail.cost)
                 elseif bestOwned then
                     send("trail", {id = bestOwned.id})
+                end
+            end
+            if autoUpgradePen and player:GetAttribute("Benching") ~= true
+                and os.clock() - lastPenAttempt >= 4 then
+                local slots = tonumber(data.Slots) or Config.START_SLOTS
+                -- Stop at the cash cap: further unlocks may prompt Robux.
+                if slots < Config.CASH_SLOTS and slots < Config.SLOTS then
+                    local cost = Config.slotCost(slots + 1)
+                    if canSpend(data, cost) then
+                        lastPenAttempt = os.clock()
+                        purchase(data, "pen", slots + 1, cost)
+                    end
                 end
             end
             if lastError then status.Text = "request failed: " .. lastError end
@@ -1328,6 +1361,7 @@ local function snapshotConfig()
         version = 1, theme = currentTheme,
         autoTrain = enabled, autoToss = autoToss,
         autoBuyBar = autoBuyBar, autoBuyTrail = autoBuyTrail,
+        autoUpgradePen = autoUpgradePen,
         autoEquipBest = autoEquipBest,
         movementEnabled = speedEnabled, movementSpeed = movementSpeed,
         flyEnabled = flyEnabled, flySpeed = flySpeed,
@@ -1364,6 +1398,7 @@ local function applyConfig(saved)
         local controls = {
             {movementButton, saved.movementEnabled}, {flyButton, saved.flyEnabled},
             {buyToggle, saved.autoBuyBar}, {trailBuyButton, saved.autoBuyTrail},
+            {penUpgradeButton, saved.autoUpgradePen},
             {indexRewardButton, saved.autoClaimIndex}, {dailyQuestButton, saved.autoClaimDaily},
             {antiAfkButton, saved.antiAfk},
             {trainButton, saved.autoTrain}, {tossButton, saved.autoToss},
@@ -1418,6 +1453,9 @@ local function loadConfig(manual)
     return true
 end
 loadConfig(false)
+-- Start saved training immediately; the main loop handles character/data
+-- readiness and respawns without an extra fixed startup delay.
+if enabled then requestTrainingNow() end
 flushConfigSave = function()
     if not loadingConfig and not configBlocked then saveConfig(false) end
 end
